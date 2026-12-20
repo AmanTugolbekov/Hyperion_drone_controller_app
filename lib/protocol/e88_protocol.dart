@@ -1,25 +1,14 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import 'drone_protocol.dart';
+import 'e88_frame.dart';
 import 'jpeg_framer.dart';
 
-/// Which dialect of the E88 family a particular drone speaks. The board inside
-/// an "E88" varies by production batch, so this is detected at connect time
-/// rather than assumed.
-enum E88Variant {
-  /// `03 66 …` 9-byte frames on UDP 7099, answered with telemetry.
-  legacy7099,
-
-  /// `03 66 14 …` 21-byte frames on UDP 7099, used by newer GL boards.
-  gl7099,
-
-  /// `66 …` 8-byte frames on UDP 8090, unlocked by a mode switch on 8080.
-  /// One-way: these boards send nothing back.
-  wifi8k,
-}
+export 'e88_frame.dart' show E88Variant;
 
 /// Eachine E88 / E58 / LSRC-style drones.
 ///
@@ -31,6 +20,10 @@ enum E88Variant {
 ///    mode switch.
 ///  * The drone boots bound to its physical RF remote and discards Wi-Fi
 ///    control until it is explicitly switched over.
+///
+/// The wire format itself lives in [e88_frame.dart], which has no Flutter
+/// dependency and is covered by `tool/check_protocol.dart`. This class owns
+/// only the sockets, the timers and the state machine.
 class E88Protocol implements DroneProtocol {
   // Mode switch, sent to port 8080 on wifi8k boards.
   static final Uint8List _enterWifiMode = Uint8List.fromList([0x42, 0x76]);
@@ -44,9 +37,17 @@ class E88Protocol implements DroneProtocol {
   static const int _portWifi8kControl = 8090;
   static const int _port7099 = 7099;
 
-  /// Device ids that identify a GL board, from the telemetry's first byte.
-  static bool _isGlDevice(int id) =>
-      (id >= 90 && id <= 101) || id == 82 || id == 85 || id == 88 || id == 103;
+  /// How long a 7099 board may stay silent before the pilot is told the link
+  /// is gone. `docs/PROTOCOL.md` §6: the same 500 ms at which the aircraft
+  /// itself stops trusting stale sticks.
+  static const Duration _replyTimeout = Duration(milliseconds: 500);
+
+  /// Repeat counts, from `docs/PROTOCOL.md` §6.2. A single command packet is
+  /// routinely lost, so commands ride on several consecutive frames; the two
+  /// that matter most ride on more.
+  static const int _repeatsDefault = 10;
+  static const int _repeatsEmergency = 25;
+  static const int _repeatsGyro = 20;
 
   RawDatagramSocket? _socket;
   InternetAddress? _address;
@@ -59,17 +60,25 @@ class E88Protocol implements DroneProtocol {
   final JpegFramer _inlineFramer = JpegFramer();
 
   Timer? _heartbeatTimer;
+  Timer? _watchdogTimer;
 
   E88Variant _variant = E88Variant.legacy7099;
   bool _sawReply = false;
+
+  /// When the drone last said anything. Null until it does.
+  DateTime? _lastReplyAt;
+
+  /// Whether the pilot has already been told the link went quiet, so the log
+  /// records the transition rather than one line every quarter second.
+  bool _linkLostReported = false;
 
   /// Last status packet seen, so repeats are not logged.
   String? _lastTelemetryHex;
   bool _motorsUnlocked = false;
 
-  int _pendingFlags1 = 0;
-  int _pendingFlags2 = 0;
-  int _pendingRepeats = 0;
+  /// Commands waiting to go out, oldest first. They queue rather than merge;
+  /// see [PendingCommand].
+  final Queue<PendingCommand> _commands = Queue<PendingCommand>();
 
   E88Variant get variant => _variant;
 
@@ -142,6 +151,8 @@ class E88Protocol implements DroneProtocol {
     _endpoint = endpoint;
     _sawReply = false;
     _motorsUnlocked = false;
+    _lastReplyAt = null;
+    _linkLostReported = false;
 
     try {
       _address = InternetAddress(endpoint.host);
@@ -157,6 +168,7 @@ class E88Protocol implements DroneProtocol {
     // wifi8k path can only ever be assumed.
     if (await _probe7099()) {
       _startHeartbeat();
+      _startWatchdog();
       _log.add('E88 variant: ${_variant.name}');
       return true;
     }
@@ -167,17 +179,19 @@ class E88Protocol implements DroneProtocol {
     _startHeartbeat();
 
     // These boards stay silent even when they are working, so a missing reply
-    // is not proof of failure. Report success and let the pilot judge.
+    // is not proof of failure. Report success and let the pilot judge. No
+    // watchdog either: there is nothing to watch, and a "link lost" warning
+    // that fires on every healthy flight teaches the pilot to ignore it.
     _log.add(_sawReply
         ? 'Drone answered on the mode-switch path'
-        : 'No telemetry (normal for this board) — try the sticks');
+        : 'No telemetry (normal for this board) — the link cannot be checked, '
+            'try the sticks');
     return true;
   }
 
   /// Sends heartbeats and waits for the telemetry that identifies the board.
   Future<bool> _probe7099() async {
-    final address = _address;
-    if (address == null) return false;
+    if (_address == null) return false;
 
     _log.add('Probing UDP $_port7099…');
     for (var i = 0; i < 12; i++) {
@@ -200,7 +214,16 @@ class E88Protocol implements DroneProtocol {
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
     if (_variant == E88Variant.wifi8k) {
-      // Idle keepalive: same envelope as a control frame, throttle at zero.
+      // Idle keepalive for a board that never answers.
+      //
+      // UNVERIFIED, and known to disagree with this dialect's own frame: the
+      // field positions line up with a control frame at zero throttle, but the
+      // envelope does not — control frames start 0x66 and end 0x99, this one
+      // starts 0xAA and ends 0x55. One of the two must be wrong. Because these
+      // boards send nothing back, neither can be confirmed from traffic, and
+      // no WIFI_8K board has been available since this was noticed. Left
+      // exactly as it has always been rather than guessed at: see
+      // `docs/PROTOCOL.md` §4.2, "Open question".
       final keepAlive = Uint8List.fromList(
           [0xAA, 0x80, 0x80, 0x00, 0x80, 0x00, 0x80, 0x55]);
       _heartbeatTimer = Timer.periodic(
@@ -213,6 +236,33 @@ class E88Protocol implements DroneProtocol {
         (_) => _send(_heartbeat, _port7099),
       );
     }
+  }
+
+  /// Watches for the replies stopping.
+  ///
+  /// The reply carries no battery and no altitude, but it does prove the
+  /// aircraft is alive — and that is exactly what a pilot cannot otherwise
+  /// tell. Without this the app sits at "connected" with a confident-looking
+  /// HUD while the drone is off, out of range or on its back.
+  void _startWatchdog() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => _checkLink(),
+    );
+  }
+
+  void _checkLink() {
+    final last = _lastReplyAt;
+    if (last == null) return;
+    final silentFor = DateTime.now().difference(last);
+    if (silentFor <= _replyTimeout) return;
+
+    if (!_linkLostReported) {
+      _linkLostReported = true;
+      _log.add('Link lost — no reply for ${silentFor.inMilliseconds} ms');
+    }
+    _telemetry.add(Telemetry(linkAlive: false, flying: _motorsUnlocked));
   }
 
   void _send(Uint8List bytes, int port) {
@@ -243,6 +293,12 @@ class E88Protocol implements DroneProtocol {
 
     if (data.isEmpty) return;
 
+    _lastReplyAt = DateTime.now();
+    if (_linkLostReported) {
+      _linkLostReported = false;
+      _log.add('Link back');
+    }
+
     // These boards repeat the same status packet several times a second, so
     // only a change is worth recording. Logging every one buries the rest of
     // the diagnostics.
@@ -253,114 +309,134 @@ class E88Protocol implements DroneProtocol {
       debugPrint('[tlm] ${data.length}B $hex');
     }
 
+    final reply = E88Reply.parse(data);
+    if (reply == null) return;
+
     if (!_sawReply) {
       _sawReply = true;
       _variant =
-          _isGlDevice(data[0]) ? E88Variant.gl7099 : E88Variant.legacy7099;
-      _log.add('Telemetry from device id ${data[0]} → ${_variant.name}');
-    }
-
-    // Byte 2 reports the physical remote's shutter buttons; the drone expects
-    // an acknowledgement or it keeps resending.
-    if (data.length > 2) {
-      if (data[2] == 0x4D) {
-        _send(Uint8List.fromList([0x09, 0x01]), _port7099);
-      } else if (data[2] == 0x58) {
-        _send(Uint8List.fromList([0x09, 0x02]), _port7099);
+          isGlDeviceId(reply.deviceId) ? E88Variant.gl7099 : E88Variant.legacy7099;
+      _log.add('Telemetry from device id ${reply.deviceId} → ${_variant.name}');
+      if (reply.batteryPercent == null) {
+        // Worth saying once: the pilot will otherwise wonder where the battery
+        // indicator went, and "this board does not send one" is the answer.
+        _log.add('This board sends no battery or altitude — '
+            '${data.length}B reply, ${telemetryLongMinLength}B needed');
       }
     }
 
-    _telemetry.add(Telemetry(signalPercent: 100, flying: _motorsUnlocked));
-  }
+    // The drone expects the shutter buttons on its physical remote to be
+    // acknowledged, or it keeps resending them.
+    if (reply.photoButton) {
+      _send(Uint8List.fromList([0x09, 0x01]), _port7099);
+    } else if (reply.videoButton) {
+      _send(Uint8List.fromList([0x09, 0x02]), _port7099);
+    }
 
-  int _axis(double value, double trim) {
-    final scaled = ((value + trim).clamp(-1.0, 1.0) * 127) + 128;
-    return scaled.round().clamp(1, 255);
+    _telemetry.add(Telemetry(
+      batteryPercent: reply.batteryPercent,
+      heightMeters: reply.heightMeters,
+      flying: _motorsUnlocked,
+      linkAlive: true,
+    ));
   }
 
   @override
   void sendControl(ControlInput input) {
     if (_socket == null || _address == null) return;
 
-    final roll = _axis(input.roll, input.rollTrim);
-    final pitch = _axis(input.pitch, input.pitchTrim);
-    final yaw = _axis(input.yaw, input.yawTrim);
+    final roll = encodeAxis(input.roll, input.rollTrim);
+    final pitch = encodeAxis(input.pitch, input.pitchTrim);
+    final yaw = encodeAxis(input.yaw, input.yawTrim);
     // Throttle arrives as 0..1 with 0.5 meaning "hold altitude".
-    final throttle = (input.throttle.clamp(0.0, 1.0) * 254).round() + 1;
+    final throttle = encodeThrottle(input.throttle);
 
-    var flags1 = _pendingFlags1;
-    var flags2 = _pendingFlags2;
-    if (_pendingRepeats > 0) {
-      _pendingRepeats--;
-      if (_pendingRepeats == 0) {
-        _pendingFlags1 = 0;
-        _pendingFlags2 = 0;
-      }
-    } else {
-      flags1 = 0;
-      flags2 = 0;
+    // At most one command per frame, and only the one at the head of the
+    // queue: merging two into a single flags byte produces a value no board
+    // has a meaning for.
+    var flags1 = 0;
+    var flags2 = 0;
+    if (_commands.isNotEmpty) {
+      final command = _commands.first;
+      flags1 = command.flags1;
+      flags2 = command.flags2;
+      if (--command.repeats <= 0) _commands.removeFirst();
     }
 
     switch (_variant) {
       case E88Variant.legacy7099:
-        if (input.headless) flags1 |= 0x10;
-        final frame = Uint8List.fromList([
-          0x03, 0x66, roll, pitch, throttle, yaw, flags1, 0, 0x99,
-        ]);
-        frame[7] = roll ^ pitch ^ throttle ^ yaw ^ flags1;
-        _send(frame, _port7099);
+        if (input.headless) flags1 |= LegacyFlags.headless;
+        _send(
+          encodeLegacyFrame(
+            roll: roll,
+            pitch: pitch,
+            throttle: throttle,
+            yaw: yaw,
+            flags: flags1,
+          ),
+          _port7099,
+        );
 
       case E88Variant.gl7099:
-        if (input.headless) flags2 |= 0x01;
-        flags2 |= 0x02; // altitude hold, which these boards expect to be on
-        final frame = Uint8List(21);
-        frame[0] = 0x03;
-        frame[1] = 0x66;
-        frame[2] = 0x14;
-        frame[3] = roll;
-        frame[4] = pitch;
-        frame[5] = throttle;
-        frame[6] = yaw;
-        frame[7] = flags1;
-        frame[8] = flags2;
-        frame[19] = flags1 ^ pitch ^ roll ^ throttle ^ yaw ^ flags2;
-        frame[20] = 0x99;
-        _send(frame, _port7099);
+        if (input.headless) flags2 |= GlFlags2.headless;
+        flags2 |= GlFlags2.altitudeHold;
+        _send(
+          encodeGlFrame(
+            roll: roll,
+            pitch: pitch,
+            throttle: throttle,
+            yaw: yaw,
+            flags1: flags1,
+            flags2: flags2,
+          ),
+          _port7099,
+        );
 
       case E88Variant.wifi8k:
-        if (input.headless) flags1 |= 0x10;
-        final frame = Uint8List.fromList([
-          0x66, roll, pitch, throttle, yaw, flags1, 0, 0x99,
-        ]);
-        // Note the narrower checksum: the flags byte is excluded here.
-        frame[6] = roll ^ pitch ^ throttle ^ yaw;
-        _send(frame, _portWifi8kControl);
+        if (input.headless) flags1 |= Wifi8kFlags.headless;
+        _send(
+          encodeWifi8kFrame(
+            roll: roll,
+            pitch: pitch,
+            throttle: throttle,
+            yaw: yaw,
+            flags: flags1,
+          ),
+          _portWifi8kControl,
+        );
     }
   }
 
-  /// Rides [flags1]/[flags2] on the next [repeats] control frames, because a
-  /// single command packet is routinely lost.
-  void _queue(int flags1, {int flags2 = 0, int repeats = 10}) {
-    _pendingFlags1 |= flags1;
-    _pendingFlags2 |= flags2;
-    _pendingRepeats = repeats;
+  /// Queues a command behind whatever is already going out.
+  void _queue(int flags1, {int flags2 = 0, int repeats = _repeatsDefault}) {
+    _commands.add(PendingCommand(
+      flags1: flags1,
+      flags2: flags2,
+      repeats: repeats,
+    ));
+  }
+
+  /// Puts a command at the head of the queue, dropping everything behind it.
+  /// Only emergency stop may do this.
+  void _queueImmediately(int flags1, {int repeats = _repeatsEmergency}) {
+    _commands.clear();
+    _commands.addFirst(PendingCommand(flags1: flags1, repeats: repeats));
   }
 
   @override
   Future<void> takeOff() async {
+    _motorsUnlocked = true;
     switch (_variant) {
       case E88Variant.wifi8k:
-        // This board arms the motors separately before it will lift off.
-        _queue(0x40, repeats: 6);
-        _motorsUnlocked = true;
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        _queue(0x01);
+        // This board arms the motors separately before it will lift off. The
+        // two commands queue in order, so the arm finishes before the take-off
+        // starts without anyone having to time a delay.
+        _queue(Wifi8kFlags.armMotors, repeats: 6);
+        _queue(Wifi8kFlags.takeOff);
       case E88Variant.gl7099:
-        _motorsUnlocked = true;
-        _queue(0x01); // takeoff and land share this bit on GL boards
+        _queue(GlFlags1.takeOffOrLand);
       case E88Variant.legacy7099:
-        _motorsUnlocked = true;
-        _queue(0x01);
+        _queue(LegacyFlags.takeOff);
     }
   }
 
@@ -369,10 +445,11 @@ class E88Protocol implements DroneProtocol {
     _motorsUnlocked = false;
     switch (_variant) {
       case E88Variant.gl7099:
-        _queue(0x01);
+        _queue(GlFlags1.takeOffOrLand);
       case E88Variant.legacy7099:
+        _queue(LegacyFlags.land);
       case E88Variant.wifi8k:
-        _queue(0x02);
+        _queue(Wifi8kFlags.land);
     }
   }
 
@@ -381,10 +458,11 @@ class E88Protocol implements DroneProtocol {
     _motorsUnlocked = false;
     switch (_variant) {
       case E88Variant.gl7099:
-        _queue(0x02, repeats: 25);
+        _queueImmediately(GlFlags1.emergencyStop);
       case E88Variant.legacy7099:
+        _queueImmediately(LegacyFlags.emergencyStop);
       case E88Variant.wifi8k:
-        _queue(0x04, repeats: 25);
+        _queueImmediately(Wifi8kFlags.emergencyStop);
     }
     // Also send the dedicated stop command, which the 7099 boards honour even
     // when a control frame is lost.
@@ -397,15 +475,25 @@ class E88Protocol implements DroneProtocol {
   Future<void> calibrateGyro() async {
     switch (_variant) {
       case E88Variant.gl7099:
-        _queue(0x04, repeats: 20);
+        _queue(GlFlags1.gyroCalibration, repeats: _repeatsGyro);
       case E88Variant.legacy7099:
+        _queue(LegacyFlags.gyroCalibration, repeats: _repeatsGyro);
       case E88Variant.wifi8k:
-        _queue(0x80, repeats: 20);
+        _queue(Wifi8kFlags.gyroCalibration, repeats: _repeatsGyro);
     }
   }
 
   @override
-  Future<void> flip() async => _queue(0x08);
+  Future<void> flip() async {
+    switch (_variant) {
+      case E88Variant.gl7099:
+        _queue(GlFlags1.flip);
+      case E88Variant.legacy7099:
+        _queue(LegacyFlags.flip);
+      case E88Variant.wifi8k:
+        _queue(Wifi8kFlags.flip);
+    }
+  }
 
   @override
   Future<void> setVideoEnabled(bool enabled) async {
@@ -417,6 +505,8 @@ class E88Protocol implements DroneProtocol {
   Future<void> disconnect() async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
     _inlineFramer.reset();
 
     if (_variant == E88Variant.wifi8k && _socket != null) {
@@ -426,8 +516,8 @@ class E88Protocol implements DroneProtocol {
     _socket?.close();
     _socket = null;
     _address = null;
-    _pendingFlags1 = 0;
-    _pendingFlags2 = 0;
-    _pendingRepeats = 0;
+    _commands.clear();
+    _lastReplyAt = null;
+    _linkLostReported = false;
   }
 }

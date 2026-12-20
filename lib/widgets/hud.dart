@@ -13,6 +13,7 @@ class HudBar extends StatelessWidget {
     required this.onSettings,
     this.recording = false,
     this.recordingLabel,
+    this.linkLostLabel,
   });
 
   final LinkState link;
@@ -22,11 +23,24 @@ class HudBar extends StatelessWidget {
   final bool recording;
   final String? recordingLabel;
 
-  Color get _linkColor => switch (link) {
-        LinkState.connected => AlatooColors.ok,
-        LinkState.connecting => AlatooColors.warn,
-        _ => AlatooColors.crimson,
-      };
+  /// Localized text for the no-link warning, since this widget has no access
+  /// to the string table.
+  final String? linkLostLabel;
+
+  /// False only when the drone has been heard from and then went quiet. A
+  /// dialect that never replies leaves this null, and the dot stays green:
+  /// claiming a lost link on a board that cannot report one would cry wolf on
+  /// every healthy flight.
+  bool get _linkQuiet => telemetry.linkAlive == false;
+
+  Color get _linkColor {
+    if (link == LinkState.connected && _linkQuiet) return AlatooColors.crimson;
+    return switch (link) {
+      LinkState.connected => AlatooColors.ok,
+      LinkState.connecting => AlatooColors.warn,
+      _ => AlatooColors.crimson,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +77,18 @@ class HudBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
+            // The one piece of telemetry this hardware really does provide is
+            // whether it is still talking. Said plainly, because a stale HUD
+            // that still looks healthy is how a pilot keeps flying a drone
+            // that stopped listening.
+            if (link == LinkState.connected && _linkQuiet) ...[
+              _Chip(
+                icon: Icons.wifi_off_rounded,
+                text: linkLostLabel ?? 'NO LINK',
+                tint: AlatooColors.crimson,
+              ),
+              const SizedBox(width: 8),
+            ],
             if (battery != null) _Chip(
               icon: battery > 20
                   ? Icons.battery_5_bar_rounded

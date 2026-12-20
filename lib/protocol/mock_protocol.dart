@@ -16,7 +16,6 @@ class MockProtocol implements DroneProtocol {
   double _height = 0;
   bool _flying = false;
   ControlInput _last = const ControlInput();
-  final _rng = Random();
 
   @override
   String get id => 'mock';
@@ -69,7 +68,7 @@ class MockProtocol implements DroneProtocol {
       batteryPercent: _battery.round(),
       heightMeters: _height,
       flying: _flying,
-      signalPercent: 90 + _rng.nextInt(10),
+      linkAlive: true,
     ));
   }
 

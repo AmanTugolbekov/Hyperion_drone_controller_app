@@ -1,8 +1,10 @@
 import 'dart:async';
 
 /// One control frame. All axes are normalised to -1.0 .. 1.0 except
-/// [throttle], which is 0.0 .. 1.0 for throttle-stick drones and -1..1 when
-/// the drone has altitude hold.
+/// [throttle], which is always 0.0 .. 1.0 — including on drones that hold
+/// their own altitude, where 0.5 means "hold" and the stick springs back to
+/// centre. The stick's feel and the wire value deliberately differ here; see
+/// `docs/PROTOCOL.md` §2.2 in the umbrella repository.
 class ControlInput {
   final double roll;
   final double pitch;
@@ -55,24 +57,37 @@ class ControlInput {
 
 /// What the drone tells us back. Cheap toy drones report almost nothing, so
 /// every field is optional and the UI hides what is null.
+///
+/// A field stays null when the drone does not report it. Nothing here may be
+/// filled in with a plausible-looking constant: a permanent "100%" hides both
+/// what the drone does say and what it does not. There used to be a
+/// `signalPercent` here, hard-coded to 100 by three protocols and read by
+/// nobody; it is gone.
 class Telemetry {
   final int? batteryPercent;
   final double? heightMeters;
   final bool? flying;
-  final int? signalPercent;
+
+  /// Whether the drone has said anything recently.
+  ///
+  /// False means the link went quiet and the rest of this object is stale —
+  /// the pilot needs to be told. Null means the question cannot be answered,
+  /// either because nothing has been heard yet or because this dialect never
+  /// replies at all, which is not the same as a healthy link.
+  final bool? linkAlive;
 
   const Telemetry({
     this.batteryPercent,
     this.heightMeters,
     this.flying,
-    this.signalPercent,
+    this.linkAlive,
   });
 
   Telemetry merge(Telemetry other) => Telemetry(
         batteryPercent: other.batteryPercent ?? batteryPercent,
         heightMeters: other.heightMeters ?? heightMeters,
         flying: other.flying ?? flying,
-        signalPercent: other.signalPercent ?? signalPercent,
+        linkAlive: other.linkAlive ?? linkAlive,
       );
 }
 

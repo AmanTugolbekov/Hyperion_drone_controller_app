@@ -160,7 +160,7 @@ class GenericWifiUavProtocol implements DroneProtocol {
       _telemetry.add(Telemetry(
         batteryPercent: battery <= 100 ? battery : null,
         flying: (data[5] & _bitTakeOff) != 0,
-        signalPercent: 100,
+        linkAlive: true,
       ));
     }
   }

@@ -104,7 +104,8 @@ class TelloProtocol implements DroneProtocol {
       batteryPercent: int.tryParse(fields['bat'] ?? ''),
       heightMeters: height == null ? null : height / 100.0,
       flying: height != null && height > 0,
-      signalPercent: 100,
+      // The drone answered, which is all this field claims.
+      linkAlive: true,
     ));
   }
 

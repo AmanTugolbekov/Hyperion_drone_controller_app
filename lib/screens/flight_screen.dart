@@ -195,6 +195,7 @@ class _FlightScreenState extends State<FlightScreen> {
                   ),
                   recording: media.isRecording,
                   recordingLabel: _formatDuration(media.recordingLength),
+                  linkLostLabel: s.t('link_lost'),
                 ),
                 if (!drone.wifiBound) _WifiWarning(text: s.t('wifi_not_bound')),
                 Expanded(
