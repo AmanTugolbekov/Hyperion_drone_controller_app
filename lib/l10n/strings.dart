@@ -73,6 +73,9 @@ class S {
     'connected': ['Подключено', 'Connected', 'Туташты'],
     'disconnected': ['Нет связи', 'No link', 'Байланыш жок'],
     'connecting': ['Соединение…', 'Connecting…', 'Туташууда…'],
+    // Shown on the flight HUD when the drone stops answering mid-flight,
+    // which is a different thing from never having connected.
+    'link_lost': ['НЕТ СВЯЗИ', 'NO LINK', 'БАЙЛАНЫШ ЖОК'],
     'conn_failed': [
       'Не удалось найти дрон. Проверьте Wi-Fi или задайте адрес вручную в Диагностике.',
       'Drone not found. Check Wi-Fi or set the address manually in Diagnostics.',

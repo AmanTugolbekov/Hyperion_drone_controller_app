@@ -1,0 +1,402 @@
+{
+  "protocol_version": "1.0",
+  "generated_by": "reference/generate_vectors.py",
+  "note": "Test vectors for the Hyperion control frame. Byte strings are lowercase hex without separators. See docs/PROTOCOL.md.",
+  "timing": {
+    "control_period_ms": 40,
+    "failsafe_neutral_ms": 500,
+    "failsafe_cut_ms": 3000,
+    "command_repeats": 10,
+    "command_repeats_emergency": 25,
+    "command_repeats_gyro": 20,
+    "command_release_frames": 3
+  },
+  "flags": {
+    "legacy": {
+      "take_off": 1,
+      "land": 2,
+      "emergency_stop": 4,
+      "flip": 8,
+      "headless": 16,
+      "return_home": 32,
+      "gyro_calibration": 128
+    },
+    "gl_flags1": {
+      "take_off": 1,
+      "land": 1,
+      "emergency_stop": 2,
+      "gyro_calibration": 4,
+      "flip": 8
+    },
+    "gl_flags2": {
+      "headless": 1,
+      "altitude_hold": 2
+    },
+    "wifi8k": {
+      "take_off": 1,
+      "land": 2,
+      "emergency_stop": 4,
+      "flip": 8,
+      "headless": 16,
+      "arm_motors": 64,
+      "gyro_calibration": 128
+    }
+  },
+  "axis_encoding": [
+    {
+      "stick": -1.0,
+      "wire": 1
+    },
+    {
+      "stick": -0.5,
+      "wire": 65
+    },
+    {
+      "stick": -0.004,
+      "wire": 127
+    },
+    {
+      "stick": 0.0,
+      "wire": 128
+    },
+    {
+      "stick": 0.004,
+      "wire": 129
+    },
+    {
+      "stick": 0.5,
+      "wire": 192
+    },
+    {
+      "stick": 1.0,
+      "wire": 255
+    }
+  ],
+  "throttle_encoding": [
+    {
+      "stick": 0.0,
+      "wire": 1
+    },
+    {
+      "stick": 0.25,
+      "wire": 65
+    },
+    {
+      "stick": 0.5,
+      "wire": 128
+    },
+    {
+      "stick": 0.75,
+      "wire": 192
+    },
+    {
+      "stick": 1.0,
+      "wire": 255
+    }
+  ],
+  "legacy_frames": [
+    {
+      "name": "neutral sticks",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "036680808080000099"
+    },
+    {
+      "name": "full right roll",
+      "roll": 255,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "0366ff808080007f99"
+    },
+    {
+      "name": "full left roll",
+      "roll": 1,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "036601808080008199"
+    },
+    {
+      "name": "full forward pitch",
+      "roll": 128,
+      "pitch": 255,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "036680ff8080007f99"
+    },
+    {
+      "name": "throttle at idle",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 1,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "036680800180008199"
+    },
+    {
+      "name": "throttle at climb",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 255,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "03668080ff80007f99"
+    },
+    {
+      "name": "yaw clockwise",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 255,
+      "flags": 0,
+      "frame": "0366808080ff007f99"
+    },
+    {
+      "name": "neutral sticks with take_off",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 1,
+      "frame": "036680808080010199"
+    },
+    {
+      "name": "neutral sticks with land",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 2,
+      "frame": "036680808080020299"
+    },
+    {
+      "name": "neutral sticks with emergency_stop",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 4,
+      "frame": "036680808080040499"
+    },
+    {
+      "name": "neutral sticks with flip",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 8,
+      "frame": "036680808080080899"
+    },
+    {
+      "name": "neutral sticks with headless",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 16,
+      "frame": "036680808080101099"
+    },
+    {
+      "name": "neutral sticks with return_home",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 32,
+      "frame": "036680808080202099"
+    },
+    {
+      "name": "neutral sticks with gyro_calibration",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 128,
+      "frame": "036680808080808099"
+    }
+  ],
+  "gl_frames": [
+    {
+      "name": "neutral sticks, altitude hold",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags1": 0,
+      "flags2": 2,
+      "frame": "036614808080800002000000000000000000000299"
+    },
+    {
+      "name": "take off, altitude hold",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags1": 1,
+      "flags2": 2,
+      "frame": "036614808080800102000000000000000000000399"
+    }
+  ],
+  "wifi8k_frames": [
+    {
+      "name": "neutral sticks",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 0,
+      "frame": "6680808080000099"
+    },
+    {
+      "name": "arm motors — note the checksum ignores the flags byte",
+      "roll": 128,
+      "pitch": 128,
+      "throttle": 128,
+      "yaw": 128,
+      "flags": 64,
+      "frame": "6680808080400099"
+    }
+  ],
+  "rejected_legacy_frames": [
+    {
+      "name": "bad checksum",
+      "frame": "03668064c880005399"
+    },
+    {
+      "name": "bad start byte",
+      "frame": "04668064c88000ac99"
+    },
+    {
+      "name": "bad end byte",
+      "frame": "03668064c88000ac9a"
+    },
+    {
+      "name": "too short",
+      "frame": "03668064c88000ac"
+    },
+    {
+      "name": "too long",
+      "frame": "03668064c88000ac9900"
+    },
+    {
+      "name": "zero axis byte",
+      "frame": "036600808080008099"
+    }
+  ],
+  "command_gate": [
+    {
+      "name": "ten repeats of one press fire once",
+      "flags": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fires": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "two presses with a long gap fire twice",
+      "flags": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fires": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "a gap shorter than the release window is still one press",
+      "flags": [
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "fires": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

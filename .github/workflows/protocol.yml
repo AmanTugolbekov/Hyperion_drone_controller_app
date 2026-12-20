@@ -1,0 +1,23 @@
+name: protocol
+
+# Checks this app's frame encoder against the test vectors from the umbrella
+# Hyperion repository. If this is red, the app and the firmware no longer
+# agree about what a control frame looks like.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  frames:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dart alone, not Flutter: the frame encoder has no Flutter dependency
+      # precisely so this check stays fast and runs anywhere.
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Frame encoder matches the protocol vectors
+        run: dart tool/check_protocol.dart
